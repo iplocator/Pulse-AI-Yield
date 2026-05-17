@@ -85,6 +85,11 @@ local function normalise2d(vec)
     return vector3(vec.x / length, vec.y / length, 0.0)
 end
 
+local function getRightVectorFromForward(forward)
+    forward = normalise2d(forward)
+    return vector3(forward.y, -forward.x, 0.0)
+end
+
 local function isTrafficInYieldArea(emergencyVehicle, trafficVehicle)
     local eCoords = GetEntityCoords(emergencyVehicle)
     local tCoords = GetEntityCoords(trafficVehicle)
@@ -100,7 +105,7 @@ local function isTrafficInYieldArea(emergencyVehicle, trafficVehicle)
 
     if dot >= cone then return true end
 
-    local right = normalise2d(GetEntityRightVector(emergencyVehicle))
+    local right = getRightVectorFromForward(forward)
     local sideDot = math.abs(right.x * toTraffic.x + right.y * toTraffic.y)
     if sideDot > 0.55 and distance <= (Config.SideRadius or 55.0) then
         return true
@@ -112,7 +117,7 @@ end
 local function getYieldTarget(vehicle)
     local coords = GetEntityCoords(vehicle)
     local forward = normalise2d(GetEntityForwardVector(vehicle))
-    local right = normalise2d(GetEntityRightVector(vehicle))
+    local right = getRightVectorFromForward(forward)
 
     local target = coords
         + (right * (Config.PullRightDistance or 4.2))
