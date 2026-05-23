@@ -63,12 +63,14 @@ end
 
 local function isNpcTrafficVehicle(vehicle)
     if not isValidVehicle(vehicle) then return false end
+    if not NetworkHasControlOfEntity(vehicle) then return false end
     if Config.IgnoreMissionVehicles and IsEntityAMissionEntity(vehicle) then return false end
     if Config.IgnoreEmergencyVehicles and isEmergencyVehicle(vehicle) then return false end
     if GetEntitySpeed(vehicle) > (Config.MaxNpcSpeed or 35.0) then return false end
 
     local driver = GetPedInVehicleSeat(vehicle, -1)
     if not driver or driver == 0 or not DoesEntityExist(driver) then return false end
+    if NetworkGetEntityIsNetworked(driver) and not NetworkHasControlOfEntity(driver) then return false end
     if isPlayerPed(driver) then return false end
     if IsPedDeadOrDying(driver, true) then return false end
 
@@ -90,6 +92,10 @@ local function getRightVectorFromForward(forward)
     return vector3(forward.y, -forward.x, 0.0)
 end
 
+local function dot2d(a, b)
+    return a.x * b.x + a.y * b.y
+end
+
 local function isTrafficInYieldArea(emergencyVehicle, trafficVehicle)
     local eCoords = GetEntityCoords(emergencyVehicle)
     local tCoords = GetEntityCoords(trafficVehicle)
@@ -97,16 +103,17 @@ local function isTrafficInYieldArea(emergencyVehicle, trafficVehicle)
     local distance = #(delta)
 
     if distance > (Config.ScanRadius or 70.0) then return false end
+    if (Config.AlwaysAvoidRadius or 0.0) > 0.0 and distance <= Config.AlwaysAvoidRadius then return true end
 
     local forward = normalise2d(GetEntityForwardVector(emergencyVehicle))
     local toTraffic = normalise2d(delta)
-    local dot = forward.x * toTraffic.x + forward.y * toTraffic.y
+    local dot = dot2d(forward, toTraffic)
     local cone = math.cos(math.rad((Config.FrontConeDegrees or 85.0) * 0.5))
 
     if dot >= cone then return true end
 
     local right = getRightVectorFromForward(forward)
-    local sideDot = math.abs(right.x * toTraffic.x + right.y * toTraffic.y)
+    local sideDot = math.abs(dot2d(right, toTraffic))
     if sideDot > 0.55 and distance <= (Config.SideRadius or 55.0) then
         return true
     end
@@ -120,8 +127,8 @@ local function getYieldTarget(vehicle)
     local right = getRightVectorFromForward(forward)
 
     local target = coords
-        + (right * (Config.PullRightDistance or 4.2))
-        + (forward * (Config.PullForwardDistance or 9.0))
+        + (right * (Config.PullRightDistance or 3.8))
+        + (forward * (Config.PullForwardDistance or 18.0))
 
     local found, groundZ = GetGroundZFor_3dCoord(target.x, target.y, target.z + 5.0, false)
     if found then
@@ -129,6 +136,25 @@ local function getYieldTarget(vehicle)
     end
 
     return target
+end
+
+local function getYieldMode(emergencyVehicle, trafficVehicle)
+    local eForward = normalise2d(GetEntityForwardVector(emergencyVehicle))
+    local tForward = normalise2d(GetEntityForwardVector(trafficVehicle))
+    local eToTraffic = normalise2d(GetEntityCoords(trafficVehicle) - GetEntityCoords(emergencyVehicle))
+    local tToEmergency = normalise2d(GetEntityCoords(emergencyVehicle) - GetEntityCoords(trafficVehicle))
+    local emergencyBehindTraffic = dot2d(tForward, tToEmergency) < -0.15
+    local sameDirection = dot2d(eForward, tForward) >= (Config.SameDirectionDot or 0.35)
+
+    if sameDirection and emergencyBehindTraffic then
+        return 'pull_over'
+    end
+
+    if dot2d(eForward, eToTraffic) > 0.15 then
+        return 'slow_hold'
+    end
+
+    return 'hold'
 end
 
 local function markYielded(vehicle)
@@ -161,14 +187,30 @@ local function yieldTrafficVehicle(emergencyVehicle, trafficVehicle)
     local target = getYieldTarget(trafficVehicle)
     local trafficSpeed = GetEntitySpeed(trafficVehicle)
     local emergencySpeed = GetEntitySpeed(emergencyVehicle)
+    local distance = #(GetEntityCoords(trafficVehicle) - GetEntityCoords(emergencyVehicle))
+    local mode = getYieldMode(emergencyVehicle, trafficVehicle)
 
     SetDriverAbility(driver, 0.75)
-    SetDriverAggressiveness(driver, 0.05)
+    SetDriverAggressiveness(driver, 0.0)
     SetDriveTaskDrivingStyle(driver, Config.DrivingStyle or 786603)
 
-    if emergencySpeed < 8.0 or trafficSpeed < (Config.StopSpeedThreshold or 2.0) then
+    if mode ~= 'pull_over' or distance <= (Config.CloseBrakeDistance or 18.0) then
+        TaskVehicleTempAction(driver, trafficVehicle, 27, Config.CloseBrakeDuration or 900)
+        dbg(('safe hold %s'):format(mode))
+        return
+    end
+
+    if emergencySpeed < 3.0 and trafficSpeed < (Config.StopSpeedThreshold or 2.0) then
         TaskVehicleTempAction(driver, trafficVehicle, 27, Config.HoldDuration or 1500)
         dbg('holding traffic')
+        return
+    end
+
+    local targetDirection = normalise2d(target - GetEntityCoords(trafficVehicle))
+    local targetDot = dot2d(normalise2d(GetEntityForwardVector(trafficVehicle)), targetDirection)
+    if targetDot < (Config.MinForwardDotForPullOver or 0.15) then
+        TaskVehicleTempAction(driver, trafficVehicle, 27, Config.HoldDuration or 1600)
+        dbg('unsafe pull-over target held')
         return
     end
 
@@ -178,10 +220,11 @@ local function yieldTrafficVehicle(emergencyVehicle, trafficVehicle)
         target.x,
         target.y,
         target.z,
-        Config.YieldSpeed or 6.0,
+        Config.YieldSpeed or 4.5,
         Config.DrivingStyle or 786603,
         3.0
     )
+    SetPedKeepTask(driver, true)
 
     SetTimeout(Config.YieldDuration or 2800, function()
         if DoesEntityExist(driver) and DoesEntityExist(trafficVehicle) and not isPlayerPed(driver) then

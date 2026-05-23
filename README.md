@@ -42,21 +42,23 @@ Important settings:
 
 ```lua
 Config.ScanRadius = 115.0
-Config.FrontConeDegrees = 150.0
-Config.SideRadius = 55.0
-Config.BehindRadius = 28.0
-Config.RetaskCooldown = 4500
-Config.PullRightDistance = 5.6
-Config.PullForwardDistance = 12.0
+Config.FrontConeDegrees = 130.0
+Config.SideRadius = 42.0
+Config.BehindRadius = 18.0
+Config.RetaskCooldown = 2600
+Config.PullRightDistance = 3.8
+Config.PullForwardDistance = 18.0
+Config.YieldSpeed = 4.5
 ```
 
 Useful tuning:
 
 - Increase `ScanRadius` if traffic should react earlier.
-- Increase `SideRadius` if cross traffic should move away more often.
+- Increase `SideRadius` if cross traffic should brake/hold earlier.
 - Lower `RetaskCooldown` if NPCs feel slow to react.
 - Raise `RetaskCooldown` if traffic looks twitchy.
-- Increase `PullRightDistance` if vehicles are not clearing enough room.
+- Increase `PullRightDistance` slightly if same-direction vehicles are not clearing enough room.
+- Avoid enabling `AlwaysAvoidRadius` unless testing, because all-direction avoidance can make NPCs turn unpredictably.
 
 ## Custom Emergency Vehicles
 
